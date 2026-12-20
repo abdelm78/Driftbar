@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Driftbar" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="ic_launcher_background">#5B4BDB</color>
+</resources>

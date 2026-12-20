@@ -1,7 +1,6 @@
 package fr.driftbar
 
 import android.annotation.SuppressLint
-import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -200,58 +199,62 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(12), 0, 0)
         }
         serviceHelp.addView(text(
-            "Pour que la barre reste toujours active (même après un redémarrage ou « tout effacer »), " +
-                    "active Driftbar dans les réglages d'accessibilité.\n\n" +
-                    "Si Android affiche « Paramètre restreint » : ouvre les infos de l'appli, touche ⋮ en haut à droite, " +
-                    "puis « Autoriser les paramètres restreints », et réessaie.",
+            "Si la barre a disparu (après « tout effacer » par exemple), touche cet interrupteur " +
+                    "ou la tuile Driftbar dans tes réglages rapides pour la relancer.\n\n" +
+                    "Pour ajouter la tuile : ouvre les réglages rapides, touche le crayon ✏️ " +
+                    "et fais glisser Driftbar dans tes tuiles.",
             com.google.android.material.R.style.TextAppearance_Material3_BodyMedium))
-        val btns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        btns.addView(button("Activer le service", false) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        btns.addView(button("Infos de l'appli", true) { openAppDetails() },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        serviceHelp.addView(btns)
         c.addView(serviceHelp)
     }
 
-    private fun isServiceEnabled(): Boolean {
-        val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-        val me = ComponentName(this, DriftbarService::class.java)
-        return s.split(':').any { ComponentName.unflattenFromString(it) == me }
+    private fun refreshStatus() {
+        val overlay = Settings.canDrawOverlays(this)
+        // L'appli est visible : on peut relancer la barre si elle a été tuée
+        if (overlay && Prefs.enabled(this) && !DriftbarService.running) {
+            DriftbarService.start(this)
+        }
+        showStatus(overlay)
+        // Le service met un court instant à démarrer : on rafraîchit l'affichage juste après
+        content.postDelayed({ if (!isFinishing) showStatus(Settings.canDrawOverlays(this)) }, 500)
     }
 
-    private fun refreshStatus() {
-        val serviceOn = isServiceEnabled()
+    private fun showStatus(overlay: Boolean) {
         val enabled = Prefs.enabled(this)
+        val running = DriftbarService.running
         enableSwitch.setOnCheckedChangeListener(null)
-        enableSwitch.isChecked = enabled
+        enableSwitch.isChecked = enabled && overlay
         enableSwitch.setOnCheckedChangeListener { _, c ->
+            if (c && !Settings.canDrawOverlays(this)) {
+                enableSwitch.setOnCheckedChangeListener(null)
+                enableSwitch.isChecked = false
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                return@setOnCheckedChangeListener
+            }
             Prefs.setEnabled(this, c)
+            if (c) DriftbarService.start(this) else DriftbarService.stop(this)
             refreshStatus()
         }
         when {
-            !serviceOn -> {
-                statusTitle.text = "Service à activer"
-                statusSub.text = "Une seule fois, voir ci-dessous"
+            !overlay -> {
+                statusTitle.text = "Autorisation requise"
+                statusSub.text = "Autorise l'affichage par-dessus les autres applis"
+            }
+            enabled && running -> {
+                statusTitle.text = "Barre active"
+                statusSub.text = "Relance automatique au démarrage du téléphone"
             }
             enabled -> {
-                statusTitle.text = "Barre active"
-                statusSub.text = "Toujours là, même après un redémarrage"
+                statusTitle.text = "Démarrage…"
+                statusSub.text = "La barre se lance"
             }
             else -> {
                 statusTitle.text = "Barre en pause"
                 statusSub.text = "Réactive-la ici ou depuis la tuile rapide"
             }
         }
-        serviceHelp.visibility = if (serviceOn) View.GONE else View.VISIBLE
 
-        val overlay = Settings.canDrawOverlays(this)
-        overlayStatus.text = if (overlay) "✓  Ouverture des applis autorisée"
-        else "Autorise l'affichage par-dessus les autres applis pour que l'ouverture des fenêtres soit fiable"
+        overlayStatus.text = if (overlay) "✓  Affichage par-dessus les autres applis autorisé"
+        else "Driftbar a besoin de s'afficher par-dessus les autres applis"
         overlayStatus.setTextColor(if (overlay) colorPrimary else colorMuted)
         overlayButton.visibility = if (overlay) View.GONE else View.VISIBLE
     }

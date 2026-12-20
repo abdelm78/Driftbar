@@ -1,4 +1,3 @@
 <resources>
     <string name="app_name">Driftbar</string>
-    <string name="accessibility_description">Affiche la barre latérale Driftbar sur le bord de l\'écran pour ouvrir tes applis favorites en fenêtre flottante. Driftbar ne lit pas le contenu de tes applis : il regarde seulement si le clavier est ouvert ou si une appli est en plein écran, pour masquer la barre.</string>
 </resources>

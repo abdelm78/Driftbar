@@ -48,9 +48,9 @@ object Prefs {
     fun barColor(ctx: Context) = get(ctx).getInt(BAR_COLOR, 0xFFFFFFFF.toInt())
     fun setBarColor(ctx: Context, v: Int) = get(ctx).edit().putInt(BAR_COLOR, v).apply()
 
-    fun hideFullscreen(ctx: Context) = get(ctx).getBoolean(HIDE_FULL, true)
+    fun hideFullscreen(ctx: Context) = get(ctx).getBoolean(HIDE_FULL, false)
     fun setHideFullscreen(ctx: Context, v: Boolean) = get(ctx).edit().putBoolean(HIDE_FULL, v).apply()
 
-    fun hideKeyboard(ctx: Context) = get(ctx).getBoolean(HIDE_KB, true)
+    fun hideKeyboard(ctx: Context) = get(ctx).getBoolean(HIDE_KB, false)
     fun setHideKeyboard(ctx: Context, v: Boolean) = get(ctx).edit().putBoolean(HIDE_KB, v).apply()
 }

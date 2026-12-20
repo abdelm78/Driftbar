@@ -1,11 +1,18 @@
 package fr.driftbar
 
-import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
-import android.graphics.Rect
+import android.os.IBinder
+import android.provider.Settings
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
@@ -14,8 +21,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -25,10 +30,25 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Service d'accessibilité qui affiche la poignée et la colonne d'applis.
- * Android le garde en vie en permanence et le relance tout seul au démarrage.
+ * Service au premier plan qui affiche la poignée et la colonne d'applis.
+ * Relancé au démarrage du téléphone (BootReceiver) ou via la tuile rapide.
  */
-class DriftbarService : AccessibilityService() {
+class DriftbarService : Service() {
+
+    companion object {
+        /** Vrai tant que la barre tourne (faux si Android a tué l'appli). */
+        @Volatile var running = false
+
+        /** Démarre la barre (à appeler depuis une activité visible ou au démarrage). */
+        fun start(ctx: Context) {
+            if (!Settings.canDrawOverlays(ctx)) return
+            ctx.startForegroundService(Intent(ctx, DriftbarService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.stopService(Intent(ctx, DriftbarService::class.java))
+        }
+    }
 
     private var wm: WindowManager? = null
     private var handle: FrameLayout? = null
@@ -37,16 +57,14 @@ class DriftbarService : AccessibilityService() {
 
     // État utilisé pour masquer la poignée automatiquement
     private var statusHiddenByInsets = false
-    private var statusBarWindowSeen = true
     private var imeByInsets = false
-    private var imeByWindows = false
     private var hidden = false
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             Prefs.FAVS -> closePanel()
             Prefs.Y -> Unit
-            Prefs.ENABLED -> applyEnabled()
+            Prefs.ENABLED -> if (!Prefs.enabled(this)) stopSelf()
             Prefs.HIDE_FULL, Prefs.HIDE_KB -> updateHidden()
             else -> if (Prefs.enabled(this)) {
                 closePanel()
@@ -55,37 +73,48 @@ class DriftbarService : AccessibilityService() {
         }
     }
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        startAsForeground()
         Prefs.get(this).registerOnSharedPreferenceChangeListener(prefListener)
-        applyEnabled()
+        if (Prefs.enabled(this)) buildHandle() else stopSelf()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (handle == null) return
-        val list = try { windows } catch (_: Exception) { emptyList() }
-        imeByWindows = list.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        val screenW = resources.displayMetrics.widthPixels
-        val r = Rect()
-        statusBarWindowSeen = list.any {
-            if (it.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
-            it.getBoundsInScreen(r)
-            r.top <= 0 && r.height() in 1..dp(100) && r.width() >= screenW / 2
-        }
-        updateHidden()
-    }
-
-    override fun onInterrupt() {}
-
-    override fun onUnbind(intent: Intent?): Boolean {
-        cleanup()
-        return super.onUnbind(intent)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (handle == null && Prefs.enabled(this)) buildHandle()
+        return START_STICKY
     }
 
     override fun onDestroy() {
+        running = false
         cleanup()
         super.onDestroy()
+    }
+
+    private fun startAsForeground() {
+        val ch = "driftbar"
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(ch, "Barre Driftbar", NotificationManager.IMPORTANCE_MIN)
+        )
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val n: Notification = Notification.Builder(this, ch)
+            .setContentTitle("Driftbar est active")
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, n)
+        }
     }
 
     private fun cleanup() {
@@ -95,15 +124,6 @@ class DriftbarService : AccessibilityService() {
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun applyEnabled() {
-        if (Prefs.enabled(this)) {
-            buildHandle()
-        } else {
-            closePanel()
-            removeHandle()
-        }
-    }
 
     // ---------- Poignée sur le bord ----------
 
@@ -136,7 +156,7 @@ class DriftbarService : AccessibilityService() {
 
         val params = WindowManager.LayoutParams(
             bw + dp(16), bh + dp(20),
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -169,9 +189,8 @@ class DriftbarService : AccessibilityService() {
     private fun updateHidden() {
         val h = handle ?: return
         val params = handleParams ?: return
-        // Plein écran seulement si les deux indices sont d'accord (évite de cacher la barre par erreur)
-        val fullscreen = statusHiddenByInsets && !statusBarWindowSeen
-        val keyboard = imeByWindows || imeByInsets
+        val fullscreen = statusHiddenByInsets
+        val keyboard = imeByInsets
         val hide = (Prefs.hideFullscreen(this) && fullscreen) ||
                 (Prefs.hideKeyboard(this) && keyboard)
         if (hide == hidden) return
@@ -316,7 +335,7 @@ class DriftbarService : AccessibilityService() {
         val h = min(count * iconSize + dp(32), maxH)
         val params = WindowManager.LayoutParams(
             dp(72), h,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT

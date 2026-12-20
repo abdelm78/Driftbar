@@ -22,7 +22,7 @@ jobs:
       - name: Compiler l'APK debug
         run: gradle assembleDebug --no-daemon
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: Driftbar-debug
           path: app/build/outputs/apk/debug/*.apk
